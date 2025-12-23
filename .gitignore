@@ -1,0 +1,67 @@
+# Environment variables and secrets
+.env
+.env.local
+*.env
+
+# AWS Credentials (NEVER commit these!)
+AWS/*.csv
+AWS/*credentials*
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+build/
+dist/
+*.egg-info/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs and runtime files
+*.log
+logs/
+trading_bot.log
+trading_state.json
+
+# Build artifacts and deployment packages
+deploy_package/
+deployment.zip
+*.zip
+
+# Temporary and debugging scripts (not needed for portfolio)
+check_*.ps1
+cleanup_*.ps1
+force_*.ps1
+fix_*.ps1
+patch_*.ps1
+update_*.ps1
+delete_*.ps1
+grant_*.ps1
+add_*.ps1
+test_*.ps1
+test_*.py
+build_*.ps1
+final_cleanup_*.ps1
+patch_*.py
+
+# Response/output files
+response.json
+output.json
+respon
+
+# Data files (may contain sensitive info)
+*.csv
+data/
+

@@ -1,0 +1,151 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Alpaca Trading Bot - Lambda functions with EventBridge scheduling'
+
+Parameters:
+  AlpacaApiKey:
+    Type: String
+    Description: Alpaca API Key (will be stored in Secrets Manager)
+    NoEcho: true
+  AlpacaSecretKey:
+    Type: String
+    Description: Alpaca Secret Key (will be stored in Secrets Manager)
+    NoEcho: true
+  AlpacaBaseUrl:
+    Type: String
+    Default: 'https://api.alpaca.markets'
+    Description: Alpaca API Base URL
+    AllowedValues:
+      - 'https://api.alpaca.markets'
+      - 'https://paper-api.alpaca.markets'
+  S3StateBucket:
+    Type: String
+    Default: 'alpaca-trading-bot-state'
+    Description: S3 bucket name for storing trading state
+  NotificationEmail:
+    Type: String
+    Description: Email address to receive trade notifications (must be verified in SES)
+    Default: ''
+
+Resources:
+  # S3 Bucket for state storage
+  StateBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${AWS::StackName}-${S3StateBucket}-${AWS::AccountId}'
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOldVersions
+            Status: Enabled
+            NoncurrentVersionExpirationInDays: 30
+
+  # Secrets Manager for API credentials
+  AlpacaSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub '${AWS::StackName}-credentials'
+      Description: Alpaca API credentials for trading bot
+      SecretString: !Sub |
+        {
+          "ALPACA_API_KEY": "${AlpacaApiKey}",
+          "ALPACA_SECRET_KEY": "${AlpacaSecretKey}",
+          "ALPACA_BASE_URL": "${AlpacaBaseUrl}"
+        }
+
+  # IAM Role for Lambda
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: TradingBotPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:ListBucket
+                Resource: !Sub 'arn:aws:s3:::${StateBucket}'
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub 'arn:aws:s3:::${StateBucket}/*'
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                  - secretsmanager:DescribeSecret
+                Resource: !Ref AlpacaSecret
+              - Effect: Allow
+                Action:
+                  - ses:SendEmail
+                  - ses:SendRawEmail
+                Resource: '*'
+
+  # Lambda function for regular trading bot
+  TradingBotFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-function'
+      Runtime: python3.11
+      Handler: trading_bot_aws.lambda_handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Timeout: 300
+      MemorySize: 256
+      Environment:
+        Variables:
+          S3_STATE_BUCKET: !Ref StateBucket
+          ACCOUNT_CASH_PERCENTAGE: '0.95'
+          LOG_LEVEL: 'INFO'
+          SECRET_NAME: !Ref AlpacaSecret
+          NOTIFICATION_EMAIL: !Ref NotificationEmail
+      Code:
+        ZipFile: |
+          def lambda_handler(event, context):
+              return {'statusCode': 200, 'body': 'Placeholder - update with deployment.zip'}
+
+  # EventBridge rule for regular trading bot (runs every 5 minutes during market hours only)
+  TradingBotSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub '${AWS::StackName}-schedule'
+      Description: Run trading bot every 30 minutes during market hours (9:30 AM - 4:00 PM ET, Mon-Fri)
+      # Cron: Every 30 minutes from 9:00 AM to 4:00 PM ET (14:00-21:00 UTC), Monday-Friday
+      # Note: ET is UTC-5 (EST) or UTC-4 (EDT). Using 14:00-21:00 UTC covers 9:00 AM-4:00 PM ET
+      # The bot checks market status internally, so starting at 9:00 AM is safe (market opens 9:30 AM)
+      # 30 minutes is sufficient for catching 1-5% price movements while reducing costs
+      ScheduleExpression: 'cron(0,30 14-20 ? * MON-FRI *)'
+      State: ENABLED
+      Targets:
+        - Arn: !GetAtt TradingBotFunction.Arn
+          Id: TradingBotTarget
+
+  # Permission for EventBridge to invoke Lambda
+  TradingBotInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref TradingBotFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt TradingBotSchedule.Arn
+
+Outputs:
+  StateBucketName:
+    Description: S3 bucket for storing trading state
+    Value: !Ref StateBucket
+  TradingBotFunctionArn:
+    Description: ARN of the trading bot Lambda function
+    Value: !GetAtt TradingBotFunction.Arn
+  TradingBotFunctionName:
+    Description: Name of the trading bot Lambda function
+    Value: !Ref TradingBotFunction
+
